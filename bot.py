@@ -20,7 +20,7 @@ from aiorocket2 import xRocketClient
 # ================== НАСТРОЙКИ ==================
 BOT_TOKEN = os.getenv("BOT_TOKEN", "9000976358:AAFm1FFWsOlh77Raw6ecIKLZz9hJb45-WHk")
 ADMIN_ID = int(os.getenv("ADMIN_ID", 8121754585)) # Твой ID
-DB = os.getenv("DB_PATH", "debrw.db") 
+DB = os.getenv("DB_PATH", "/app/data/debrw.db") 
 
 CRYPTO_PAY_TOKEN = os.getenv("CRYPTO_PAY_TOKEN", "687062:AABWEFe6eltgKvhCZWup1rMIMZ8Ip5GygIr")
 XROCKET_API_KEY = os.getenv("XROCKET_API_KEY", "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhcHBJZCI6IjMxMTcwNiIsImp0aSI6ImFwcDozMTE3MDY6YzhlZGI3ZWMtODY4Zi00NWIxLWFmODctZDQ5MjFmMTM3NjFkIiwiaWF0IjoxNzk1OTc4MzcyfQ.sW5LoIQPwsJsdDE1rg7luwTQJwPevHYhXPk35PHox7g")
