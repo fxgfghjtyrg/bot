@@ -101,12 +101,13 @@ class Order(StatesGroup):
 
 class FreeSnos(StatesGroup):
     waiting_photos = State()
+    waiting_ref_proof = State() # Ожидание текста или фото для реф. прохода
 
 class TopUp(StatesGroup):
     amount = State()
     crypto_amount = State()
     xrocket_amount = State()
-    xrocket_receipt = State()
+    xrocket_receipt = State() 
 
 class Support(StatesGroup):
     text = State()
@@ -133,7 +134,6 @@ def main_menu(user_id: int = 0):
         [InlineKeyboardButton(text="sn0s", callback_data="snos_menu")],
         [InlineKeyboardButton(text="🆘 Поддержка", callback_data="support")],
     ]
-    # Добавляем кнопку админа только если ID совпадает
     if user_id == ADMIN_ID:
         kb.append([InlineKeyboardButton(text="🛠 Админ-панель", callback_data="admin_panel")])
     return InlineKeyboardMarkup(inline_keyboard=kb)
@@ -147,8 +147,8 @@ def snos_menu():
 
 def free_snos_menu():
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="Отправить скриншоты (10 шт)", callback_data="free_snos_photos")],
-        [InlineKeyboardButton(text="Выполнение реферала", callback_data="free_snos_refs")],
+        [InlineKeyboardButton(text="Комментарии", callback_data="free_snos_photos")],
+        [InlineKeyboardButton(text="Реф. проход", callback_data="free_snos_refs")],
         [InlineKeyboardButton(text="⬅️ Назад", callback_data="snos_menu")],
     ])
 
@@ -382,7 +382,7 @@ async def poll_crypto_invoice(cp, invoice_id, user_id, dw, bot):
             pass
         await asyncio.sleep(10)
 
-# ---------- XROCKET (ПО ЧЕКАМ) ----------
+# ---------- XROCKET (ПО ССЫЛКАМ НА ЧЕКИ) ----------
 @router.callback_query(F.data == "topup_xrocket")
 async def topup_xrocket(c: CallbackQuery, state: FSMContext):
     await state.set_state(TopUp.xrocket_amount)
@@ -404,39 +404,37 @@ async def topup_xrocket_amount(m: Message, state: FSMContext):
     await state.set_state(TopUp.xrocket_receipt)
     
     text = (
-        "Мы затрудняемся с оплатой на xRocket, поэтому просим вас присылать чеки в бота.\n\n"
-        "Пожалуйста, отправьте ссылку вашего чека.\n\n"
+        "Мы затрудняемся с оплатой на xRocket, поэтому просим вас присылать <b>ссылки на чеки</b> в бота.\n\n"
+        "Пожалуйста, отправьте ссылку на ваш чек (текстом).\n\n"
         "Если сумма не соответствует указанной, вам будет выдано столько, сколько вы оплатили. "
         "Администратор обработает вашу форму в ближайшее время."
     )
     await m.answer(text, reply_markup=back_kb())
 
-@router.message(TopUp.xrocket_receipt, F.photo | F.document)
+@router.message(TopUp.xrocket_receipt, F.text)
 async def topup_xrocket_receipt(m: Message, state: FSMContext):
     data = await state.get_data()
     dw = data.get("xrocket_dw")
     
     await state.clear()
-    await m.answer("✅ Чек отправлен администратору! Ожидайте зачисления баланса.", reply_markup=main_menu(m.from_user.id))
+    await m.answer("✅ Ссылка на чек отправлена администратору! Ожидайте зачисления баланса.", reply_markup=main_menu(m.from_user.id))
     
-    # Отправляем админу
     try:
-        if m.photo:
-            await m.bot.send_photo(
-                ADMIN_ID,
-                photo=m.photo[-1].file_id,
-                caption=f"📦 **Новый чек xRocket**\nОт: @{m.from_user.username} ({m.from_user.id})\nЗаявленная сумма: {dw} dw",
-                parse_mode="Markdown"
-            )
-        else:
-            await m.bot.send_document(
-                ADMIN_ID,
-                document=m.document.file_id,
-                caption=f"📦 **Новый чек xRocket**\nОт: @{m.from_user.username} ({m.from_user.id})\nЗаявленная сумма: {dw} dw",
-                parse_mode="Markdown"
-            )
+        await m.bot.send_message(
+            ADMIN_ID,
+            f"📦 **Новый чек xRocket**\n"
+            f"От: @{m.from_user.username} ({m.from_user.id})\n"
+            f"Заявленная сумма: {dw} dw\n"
+            f"Ссылка на чек: {m.text}",
+            parse_mode="Markdown"
+        )
     except Exception as e:
         await m.answer(f"⚠️ Не удалось отправить чек администратору, напишите в поддержку.")
+
+@router.message(TopUp.xrocket_receipt)
+async def topup_xrocket_wrong_format(m: Message):
+    await m.answer("Пожалуйста, отправьте именно <b>ссылку на чек (текстом)</b>. Фото и файлы не принимаются.", parse_mode="HTML")
+
 
 # ================== FREE SN0S ==================
 @router.callback_query(F.data == "free_snos")
@@ -444,7 +442,7 @@ async def free_snos_start(c: CallbackQuery, state: FSMContext):
     await state.clear()
     await c.message.edit_text("Выберите способ получения бесплатных dw:", reply_markup=free_snos_menu())
 
-# Раздел 1: Скриншоты
+# Раздел 1: Комментарии
 @router.callback_query(F.data == "free_snos_photos")
 async def free_snos_photos(c: CallbackQuery, state: FSMContext):
     await state.set_state(FreeSnos.waiting_photos)
@@ -478,7 +476,7 @@ async def collect_photos(m: Message, state: FSMContext):
             await m.bot.send_media_group(ADMIN_ID, media=media_group)
             await m.bot.send_message(
                 ADMIN_ID, 
-                f"📦 **Новая заявка на free sn0s**\n"
+                f"📦 **Новая заявка на free sn0s (Комментарии)**\n"
                 f"От: @{m.from_user.username} ({m.from_user.id})\n"
                 f"Отправлено скриншотов: {count}",
                 parse_mode="Markdown"
@@ -490,7 +488,7 @@ async def collect_photos(m: Message, state: FSMContext):
 async def wrong_format(m: Message):
     await m.answer("Пожалуйста, отправьте именно скриншоты (фотографии). Текст и другие файлы не принимаются.")
 
-# Раздел 2: Рефералы
+# Раздел 2: Реф. проход
 @router.callback_query(F.data == "free_snos_refs")
 async def free_snos_refs(c: CallbackQuery, state: FSMContext):
     text = (
@@ -500,12 +498,57 @@ async def free_snos_refs(c: CallbackQuery, state: FSMContext):
         "🔗 <a href='https://t.me/Crackerstars_bot?start=8121754585'>Crackerstars</a> — пройти вход\n"
         "🔗 <a href='https://t.me/LeetGoodiesBoT?start=BM0tvuJxqmJf'>LeetGoodies</a> — сделать задания пока не закончатся\n"
         "🔗 <a href='https://t.me/PocoyoGiftrobot?start=8121754585'>PocoyoGift</a> — выполнить 5 заданий\n\n"
-        "После выполнения всех заданий отправьте скриншоты в поддержку."
+        "После выполнения заданий нажмите кнопку ниже, чтобы отправить доказательства."
     )
     kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="📤 Отправить доказательства", callback_data="ref_proof_start")],
         [InlineKeyboardButton(text="⬅️ Назад", callback_data="free_snos")]
     ])
     await c.message.edit_text(text, reply_markup=kb, parse_mode="HTML", disable_web_page_preview=True)
+
+@router.callback_query(F.data == "ref_proof_start")
+async def ref_proof_start(c: CallbackQuery, state: FSMContext):
+    await state.set_state(FreeSnos.waiting_ref_proof)
+    text = (
+        "Отправьте скриншоты или текст.\n\n"
+        "Вы можете отправить несколько сообщений подряд. Когда закончите, нажмите кнопку <b>«✅ Завершить»</b>."
+    )
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="✅ Завершить", callback_data="ref_proof_finish")],
+        [InlineKeyboardButton(text="⬅️ Отмена", callback_data="back_main")]
+    ])
+    await c.message.edit_text(text, reply_markup=kb, parse_mode="HTML")
+
+@router.message(FreeSnos.waiting_ref_proof, F.text | F.photo | F.document)
+async def ref_proof_collect(m: Message, state: FSMContext):
+    # Пересылаем каждое сообщение админу с пометкой
+    caption = f"📦 **Доказательства реф. прохода**\nОт: @{m.from_user.username} ({m.from_user.id})\n\n"
+    try:
+        if m.photo:
+            await m.bot.send_photo(ADMIN_ID, photo=m.photo[-1].file_id, caption=caption, parse_mode="Markdown")
+        elif m.document:
+            await m.bot.send_document(ADMIN_ID, document=m.document.file_id, caption=caption, parse_mode="Markdown")
+        else:
+            await m.bot.send_message(ADMIN_ID, text=f"{caption}{m.text}", parse_mode="Markdown")
+        await m.answer("✅ Принято! Можете отправить еще или нажмите «Завершить».")
+    except Exception as e:
+        await m.answer("⚠️ Ошибка при отправке. Попробуйте еще раз.")
+
+@router.callback_query(F.data == "ref_proof_finish", FreeSnos.waiting_ref_proof)
+async def ref_proof_finish(c: CallbackQuery, state: FSMContext):
+    await state.clear()
+    await c.message.edit_text(
+        "Спасибо за выполнение задания! Оно будет обработано в течение 48 часов.",
+        reply_markup=main_menu(c.from_user.id)
+    )
+    # Уведомляем админа, что пользователь закончил отправку
+    try:
+        await c.bot.send_message(
+            ADMIN_ID, 
+            f"✅ **Пользователь @{c.from_user.username} ({c.from_user.id}) завершил отправку доказательств по реф. проходу.**"
+        )
+    except Exception:
+        pass
 
 
 # ================== ЗАКАЗ SN0S ==================
