@@ -15,15 +15,13 @@ from aiogram.types import (
 )
 
 from crypto_pay_api import CryptoPayAsync, CryptoPayConfig
-from aiorocket2 import xRocketClient
 
 # ================== НАСТРОЙКИ ==================
 BOT_TOKEN = os.getenv("BOT_TOKEN", "9000976358:AAFm1FFWsOlh77Raw6ecIKLZz9hJb45-WHk")
 ADMIN_ID = int(os.getenv("ADMIN_ID", 8121754585)) # Твой ID
-DB = os.getenv("DB_PATH", "/app/data/debrw.db") 
+DB = os.getenv("DB_PATH", "/app/data/debrw.db") # Путь для Railway Volume
 
 CRYPTO_PAY_TOKEN = os.getenv("CRYPTO_PAY_TOKEN", "687062:AABWEFe6eltgKvhCZWup1rMIMZ8Ip5GygIr")
-XROCKET_API_KEY = os.getenv("XROCKET_API_KEY", "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhcHBJZCI6IjMxMTcwNiIsImp0aSI6ImFwcDozMTE3MDY6YzhlZGI3ZWMtODY4Zi00NWIxLWFmODctZDQ5MjFmMTM3NjFkIiwiaWF0IjoxNzk1OTc4MzcyfQ.sW5LoIQPwsJsdDE1rg7luwTQJwPevHYhXPk35PHox7g")
 
 STARS_RATE = 10       # 1 dw = 10 ⭐
 CRYPTO_RATE = 0.2     # 1 dw = 0.2 USDT
@@ -108,6 +106,7 @@ class TopUp(StatesGroup):
     amount = State()
     crypto_amount = State()
     xrocket_amount = State()
+    xrocket_receipt = State()
 
 class Support(StatesGroup):
     text = State()
@@ -127,19 +126,30 @@ class AdminReply(StatesGroup):
     waiting_text = State()
 
 # ================== КЛАВИАТУРЫ ==================
-def main_menu():
-    return InlineKeyboardMarkup(inline_keyboard=[
+def main_menu(user_id: int = 0):
+    kb = [
         [InlineKeyboardButton(text="👤 Профиль", callback_data="profile")],
         [InlineKeyboardButton(text="💳 Пополнить баланс", callback_data="topup_menu")],
         [InlineKeyboardButton(text="sn0s", callback_data="snos_menu")],
         [InlineKeyboardButton(text="🆘 Поддержка", callback_data="support")],
-    ])
+    ]
+    # Добавляем кнопку админа только если ID совпадает
+    if user_id == ADMIN_ID:
+        kb.append([InlineKeyboardButton(text="🛠 Админ-панель", callback_data="admin_panel")])
+    return InlineKeyboardMarkup(inline_keyboard=kb)
 
 def snos_menu():
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="Заказать sn0s", callback_data="order")],
         [InlineKeyboardButton(text="free sn0s", callback_data="free_snos")],
         [InlineKeyboardButton(text="⬅️ Назад", callback_data="back_main")],
+    ])
+
+def free_snos_menu():
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="Отправить скриншоты (10 шт)", callback_data="free_snos_photos")],
+        [InlineKeyboardButton(text="Выполнение реферала", callback_data="free_snos_refs")],
+        [InlineKeyboardButton(text="⬅️ Назад", callback_data="snos_menu")],
     ])
 
 def back_kb():
@@ -158,7 +168,7 @@ def topup_kb():
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="⭐ Купить dw за звёзды", callback_data="topup_stars")],
         [InlineKeyboardButton(text="💎 CryptoBot", callback_data="topup_crypto")],
-        [InlineKeyboardButton(text="🚀 xRocket", callback_data="topup_xrocket")],
+        [InlineKeyboardButton(text="🚀 xRocket (Чек)", callback_data="topup_xrocket")],
         [InlineKeyboardButton(text="⬅️ Назад", callback_data="back_main")],
     ])
 
@@ -186,12 +196,12 @@ THANKS = (
 @router.message(CommandStart())
 async def start(m: Message):
     await ensure_user(m.from_user.id, m.from_user.username)
-    await m.answer(WELCOME, reply_markup=main_menu())
+    await m.answer(WELCOME, reply_markup=main_menu(m.from_user.id))
 
 @router.callback_query(F.data == "back_main")
 async def back_main(c: CallbackQuery, state: FSMContext):
     await state.clear()
-    await c.message.edit_text(WELCOME, reply_markup=main_menu())
+    await c.message.edit_text(WELCOME, reply_markup=main_menu(c.from_user.id))
 
 @router.callback_query(F.data == "snos_menu")
 async def snos_menu_handler(c: CallbackQuery, state: FSMContext):
@@ -238,7 +248,7 @@ async def promo_code(m: Message, state: FSMContext):
     await state.clear()
     await m.answer(
         f"✅ Промокод активирован! +{row['amount']} dw",
-        reply_markup=main_menu()
+        reply_markup=main_menu(m.from_user.id)
     )
 
 # ================== ПОПОЛНЕНИЕ (ОБЩЕЕ) ==================
@@ -248,7 +258,7 @@ async def topup_menu(c: CallbackQuery, state: FSMContext):
         "💳 Пополнение баланса\n\n"
         "⭐ 1 dw = 10 звёзд\n"
         "💎 1 dw = 0.2 USDT (CryptoBot)\n"
-        "🚀 1 dw = 0.2 USDT (xRocket)\n\n"
+        "🚀 1 dw = 0.2 USDT (xRocket - по чеку)\n\n"
         "Выберите способ оплаты:",
         reply_markup=topup_kb()
     )
@@ -298,17 +308,17 @@ async def payment_ok(m: Message, state: FSMContext):
         user = await get_user(m.from_user.id)
         if user["balance"] >= pending["total"]:
             await process_order(m.bot, m.from_user, pending)
-            await m.answer(THANKS, reply_markup=main_menu())
+            await m.answer(THANKS, reply_markup=main_menu(m.from_user.id))
         else:
             await m.answer(
                 f"❗ Всё ещё не хватает {pending['total'] - user['balance']} dw",
-                reply_markup=main_menu()
+                reply_markup=main_menu(m.from_user.id)
             )
         return
 
     await m.answer(
         f"✅ Баланс пополнен на {dw} dw",
-        reply_markup=main_menu()
+        reply_markup=main_menu(m.from_user.id)
     )
 
 # ---------- CRYPTOBOT ----------
@@ -346,7 +356,7 @@ async def topup_crypto_amount(m: Message, state: FSMContext):
                 f"Сумма к оплате: {usdt} USDT\n"
                 f"Оплатите по ссылке: {pay_url}\n\n"
                 f"После оплаты баланс пополнится автоматически.",
-                reply_markup=main_menu()
+                reply_markup=main_menu(m.from_user.id)
             )
             asyncio.create_task(poll_crypto_invoice(cp, invoice["invoice_id"], m.from_user.id, dw, m.bot))
         except Exception as e:
@@ -363,7 +373,7 @@ async def poll_crypto_invoice(cp, invoice_id, user_id, dw, bot):
                     await bot.send_message(
                         user_id,
                         f"✅ Оплата через CryptoBot получена! Баланс пополнен на {dw} dw.",
-                        reply_markup=main_menu()
+                        reply_markup=main_menu(user_id)
                     )
                 except Exception:
                     pass
@@ -372,13 +382,12 @@ async def poll_crypto_invoice(cp, invoice_id, user_id, dw, bot):
             pass
         await asyncio.sleep(10)
 
-# ---------- XROCKET ----------
+# ---------- XROCKET (ПО ЧЕКАМ) ----------
 @router.callback_query(F.data == "topup_xrocket")
 async def topup_xrocket(c: CallbackQuery, state: FSMContext):
     await state.set_state(TopUp.xrocket_amount)
     await c.message.edit_text(
-        "🚀 Введите сумму в dw для пополнения через xRocket:\n\n"
-        "1 dw = 0.2 USDT",
+        "🚀 Введите сумму в dw, на которую вы хотите пополнить баланс:",
         reply_markup=back_kb()
     )
 
@@ -391,55 +400,53 @@ async def topup_xrocket_amount(m: Message, state: FSMContext):
         await m.answer("Введите целое положительное число.")
         return
 
-    usdt = round(dw * CRYPTO_RATE, 2)
+    await state.update_data(xrocket_dw=dw)
+    await state.set_state(TopUp.xrocket_receipt)
     
-    try:
-        async with xRocketClient(api_key=XROCKET_API_KEY) as client:
-            invoice = await client.create_invoice(
-                currency="USDT", 
-                amount=usdt,
-                description=f"Пополнение на {dw} dw ({usdt} USDT)",
-                payload=f"xrocket:{m.from_user.id}:{dw}",
-                num_payments=1,
-                min_payment=0
-            )
-        pay_url = invoice.url
-        
-        await m.answer(
-            f"🚀 Счёт на {dw} dw создан.\n"
-            f"Сумма к оплате: {usdt} USDT\n"
-            f"Оплатите по ссылке: {pay_url}\n\n"
-            f"После оплаты баланс пополнится автоматически.",
-            reply_markup=main_menu()
-        )
-        asyncio.create_task(poll_xrocket_invoice(XROCKET_API_KEY, invoice.id, m.from_user.id, dw, m.bot))
-    except Exception as e:
-        await m.answer(f"❌ Ошибка при создании счёта xRocket:\n{e}")
+    text = (
+        "Мы затрудняемся с оплатой на xRocket, поэтому просим вас присылать чеки в бота.\n\n"
+        "Пожалуйста, отправьте ссылку вашего чека.\n\n"
+        "Если сумма не соответствует указанной, вам будет выдано столько, сколько вы оплатили. "
+        "Администратор обработает вашу форму в ближайшее время."
+    )
+    await m.answer(text, reply_markup=back_kb())
 
-async def poll_xrocket_invoice(api_key, invoice_id, user_id, dw, bot):
-    await asyncio.sleep(5)
-    async with xRocketClient(api_key=api_key) as client:
-        while True:
-            try:
-                invoices = await client.get_invoices(invoice_ids=[invoice_id])
-                if invoices and invoices[0].status == "paid":
-                    await add_balance(user_id, dw)
-                    try:
-                        await bot.send_message(
-                            user_id,
-                            f"✅ Оплата через xRocket получена! Баланс пополнен на {dw} dw.",
-                            reply_markup=main_menu()
-                        )
-                    except Exception:
-                        pass
-                    break
-            except Exception:
-                pass
-            await asyncio.sleep(10)
+@router.message(TopUp.xrocket_receipt, F.photo | F.document)
+async def topup_xrocket_receipt(m: Message, state: FSMContext):
+    data = await state.get_data()
+    dw = data.get("xrocket_dw")
+    
+    await state.clear()
+    await m.answer("✅ Чек отправлен администратору! Ожидайте зачисления баланса.", reply_markup=main_menu(m.from_user.id))
+    
+    # Отправляем админу
+    try:
+        if m.photo:
+            await m.bot.send_photo(
+                ADMIN_ID,
+                photo=m.photo[-1].file_id,
+                caption=f"📦 **Новый чек xRocket**\nОт: @{m.from_user.username} ({m.from_user.id})\nЗаявленная сумма: {dw} dw",
+                parse_mode="Markdown"
+            )
+        else:
+            await m.bot.send_document(
+                ADMIN_ID,
+                document=m.document.file_id,
+                caption=f"📦 **Новый чек xRocket**\nОт: @{m.from_user.username} ({m.from_user.id})\nЗаявленная сумма: {dw} dw",
+                parse_mode="Markdown"
+            )
+    except Exception as e:
+        await m.answer(f"⚠️ Не удалось отправить чек администратору, напишите в поддержку.")
 
 # ================== FREE SN0S ==================
 @router.callback_query(F.data == "free_snos")
 async def free_snos_start(c: CallbackQuery, state: FSMContext):
+    await state.clear()
+    await c.message.edit_text("Выберите способ получения бесплатных dw:", reply_markup=free_snos_menu())
+
+# Раздел 1: Скриншоты
+@router.callback_query(F.data == "free_snos_photos")
+async def free_snos_photos(c: CallbackQuery, state: FSMContext):
     await state.set_state(FreeSnos.waiting_photos)
     await state.update_data(photos=[])
     
@@ -448,7 +455,6 @@ async def free_snos_start(c: CallbackQuery, state: FSMContext):
         "<code>@escagencybot лучший sn0ser</code>\n\n"
         "Также со своими вариациями, и отправить скриншоты сюда (минимум 10 штук)."
     )
-    
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="⬅️ Отмена", callback_data="back_main")]
     ])
@@ -458,23 +464,17 @@ async def free_snos_start(c: CallbackQuery, state: FSMContext):
 async def collect_photos(m: Message, state: FSMContext):
     data = await state.get_data()
     photos = data.get("photos", [])
-    
     photos.append(m.photo[-1].file_id)
     await state.update_data(photos=photos)
     
     count = len(photos)
-    
     if count < 10:
         await m.answer(f"Принято скриншотов: {count}/10. Отправьте ещё {10 - count}.")
     else:
         await state.clear()
-        await m.answer("Спасибо за выполнение задания! оно будет обработано в течении 48 часов", reply_markup=main_menu())
-        
+        await m.answer("Спасибо за выполнение задания! оно будет обработано в течении 48 часов", reply_markup=main_menu(m.from_user.id))
         try:
-            media_group = []
-            for file_id in photos[:10]:
-                media_group.append(InputMediaPhoto(media=file_id))
-                
+            media_group = [InputMediaPhoto(media=file_id) for file_id in photos[:10]]
             await m.bot.send_media_group(ADMIN_ID, media=media_group)
             await m.bot.send_message(
                 ADMIN_ID, 
@@ -489,6 +489,24 @@ async def collect_photos(m: Message, state: FSMContext):
 @router.message(FreeSnos.waiting_photos)
 async def wrong_format(m: Message):
     await m.answer("Пожалуйста, отправьте именно скриншоты (фотографии). Текст и другие файлы не принимаются.")
+
+# Раздел 2: Рефералы
+@router.callback_query(F.data == "free_snos_refs")
+async def free_snos_refs(c: CallbackQuery, state: FSMContext):
+    text = (
+        "Также вы можете перейти по реферальным ссылкам, каждая засчитанная ссылка = 1 dw.\n\n"
+        "⚠️ <b>Важно:</b> отписываться от каналов можно после 24 часов, иначе выплата не последует. "
+        "Также выплата не начисляется, если вы уже были в этих ботах ранее.\n\n"
+        "🔗 <a href='https://t.me/Crackerstars_bot?start=8121754585'>Crackerstars</a> — пройти вход\n"
+        "🔗 <a href='https://t.me/LeetGoodiesBoT?start=BM0tvuJxqmJf'>LeetGoodies</a> — сделать задания пока не закончатся\n"
+        "🔗 <a href='https://t.me/PocoyoGiftrobot?start=8121754585'>PocoyoGift</a> — выполнить 5 заданий\n\n"
+        "После выполнения всех заданий отправьте скриншоты в поддержку."
+    )
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="⬅️ Назад", callback_data="free_snos")]
+    ])
+    await c.message.edit_text(text, reply_markup=kb, parse_mode="HTML", disable_web_page_preview=True)
+
 
 # ================== ЗАКАЗ SN0S ==================
 @router.callback_query(F.data == "order")
@@ -577,7 +595,7 @@ async def order_complaints(c: CallbackQuery, state: FSMContext):
 
     await process_order(c.bot, c.from_user, data)
     await state.clear()
-    await c.message.edit_text(THANKS, reply_markup=main_menu())
+    await c.message.edit_text(THANKS, reply_markup=main_menu(c.from_user.id))
 
 # ================== ПОДДЕРЖКА (ТИКЕТЫ) ==================
 @router.callback_query(F.data == "support")
@@ -605,7 +623,7 @@ async def support_text(m: Message, state: FSMContext):
 
     await m.answer(
         "Спасибо за ваше обращение. Ожидайте ответа прямо в бота.",
-        reply_markup=main_menu()
+        reply_markup=main_menu(m.from_user.id)
     )
     
     kb = InlineKeyboardMarkup(inline_keyboard=[
@@ -674,6 +692,11 @@ async def admin_cmd(m: Message):
     if m.from_user.id != ADMIN_ID:
         return
     await m.answer("🛠 Админ-панель", reply_markup=admin_kb())
+
+@router.callback_query(F.data == "admin_panel")
+async def admin_panel_btn(c: CallbackQuery):
+    if c.from_user.id != ADMIN_ID: return
+    await c.message.edit_text("🛠 Админ-панель", reply_markup=admin_kb())
 
 @router.callback_query(F.data == "admin_give")
 async def admin_give(c: CallbackQuery, state: FSMContext):
@@ -817,7 +840,6 @@ async def admin_tickets(c: CallbackQuery):
         kb = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="Ответить", callback_data=f"reply_ticket:{r['id']}")]
         ])
-        # Выводим историю сообщений
         async with aiosqlite.connect(DB) as db2:
             async with db2.execute("SELECT sender_id, text FROM ticket_messages WHERE ticket_id=? ORDER BY id ASC", (r['id'],)) as cur2:
                 msgs = await cur2.fetchall()
