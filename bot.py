@@ -18,13 +18,13 @@ from crypto_pay_api import CryptoPayAsync, CryptoPayConfig
 
 # ================== НАСТРОЙКИ ==================
 BOT_TOKEN = os.getenv("BOT_TOKEN", "9000976358:AAFm1FFWsOlh77Raw6ecIKLZz9hJb45-WHk")
-ADMIN_ID = int(os.getenv("ADMIN_ID", 8121754585)) # Твой ID
-DB = os.getenv("DB_PATH", "/app/data/debrw.db") # Путь для Railway Volume
+ADMIN_ID = int(os.getenv("ADMIN_ID", 8121754585))
+DB = os.getenv("DB_PATH", "/app/data/debrw.db")
 
 CRYPTO_PAY_TOKEN = os.getenv("CRYPTO_PAY_TOKEN", "687062:AABWEFe6eltgKvhCZWup1rMIMZ8Ip5GygIr")
 
-STARS_RATE = 10       # 1 dw = 10 ⭐
-CRYPTO_RATE = 0.2     # 1 dw = 0.2 USDT
+STARS_RATE = 10
+CRYPTO_RATE = 0.2
 # ================================================
 
 router = Router()
@@ -101,7 +101,7 @@ class Order(StatesGroup):
 
 class FreeSnos(StatesGroup):
     waiting_photos = State()
-    waiting_ref_proof = State() # Ожидание текста или фото для реф. прохода
+    waiting_ref_proof = State()
 
 class TopUp(StatesGroup):
     amount = State()
@@ -450,7 +450,7 @@ async def free_snos_photos(c: CallbackQuery, state: FSMContext):
     
     text = (
         "Чтобы получить бесплатные dw вам нужно оставить 10 комментариев под роликами такого же контента, какого наш бот, оставить комментарии по типу:\n\n"
-        "<code>@escagencybot лучший sn0ser</code>\n\n"
+        "<code>@escagencybot лучший</code> или <code>@escagencybot реально помогает</code>\n\n"
         "Также со своими вариациями, и отправить скриншоты сюда (минимум 10 штук)."
     )
     kb = InlineKeyboardMarkup(inline_keyboard=[
@@ -510,7 +510,7 @@ async def free_snos_refs(c: CallbackQuery, state: FSMContext):
 async def ref_proof_start(c: CallbackQuery, state: FSMContext):
     await state.set_state(FreeSnos.waiting_ref_proof)
     text = (
-        "Отправьте скриншоты или текст.\n\n"
+        "Отправьте скриншоты или текст (описание выполненных заданий).\n\n"
         "Вы можете отправить несколько сообщений подряд. Когда закончите, нажмите кнопку <b>«✅ Завершить»</b>."
     )
     kb = InlineKeyboardMarkup(inline_keyboard=[
@@ -521,7 +521,6 @@ async def ref_proof_start(c: CallbackQuery, state: FSMContext):
 
 @router.message(FreeSnos.waiting_ref_proof, F.text | F.photo | F.document)
 async def ref_proof_collect(m: Message, state: FSMContext):
-    # Пересылаем каждое сообщение админу с пометкой
     caption = f"📦 **Доказательства реф. прохода**\nОт: @{m.from_user.username} ({m.from_user.id})\n\n"
     try:
         if m.photo:
@@ -541,7 +540,6 @@ async def ref_proof_finish(c: CallbackQuery, state: FSMContext):
         "Спасибо за выполнение задания! Оно будет обработано в течение 48 часов.",
         reply_markup=main_menu(c.from_user.id)
     )
-    # Уведомляем админа, что пользователь закончил отправку
     try:
         await c.bot.send_message(
             ADMIN_ID, 
@@ -673,8 +671,10 @@ async def support_text(m: Message, state: FSMContext):
         [InlineKeyboardButton(text="Ответить", callback_data=f"reply_ticket:{ticket_id}")]
     ])
     try:
+        # Уведомление админу о новой заявке
         await m.bot.send_message(
             ADMIN_ID,
+            f"🔔 **Новая заявка в поддержку!**\n\n"
             f"🎫 **Заявка #{ticket_id}**\nОт @{m.from_user.username} ({m.from_user.id}):\n\n{m.text}",
             reply_markup=kb,
             parse_mode="Markdown"
@@ -768,13 +768,18 @@ async def admin_give_amount(m: Message, state: FSMContext):
         await m.answer("Некорректная сумма.")
         return
     data = await state.get_data()
-    await ensure_user(data["give_id"], "")
-    await add_balance(data["give_id"], amount)
+    uid = data["give_id"]
+    await ensure_user(uid, "")
+    await add_balance(uid, amount)
     await state.clear()
     await m.answer(
-        f"✅ Выдано {amount} dw пользователю {data['give_id']}",
+        f"✅ Выдано {amount} dw пользователю {uid}",
         reply_markup=admin_kb()
     )
+    try:
+        await m.bot.send_message(uid, f"✅Вам было начислено {amount} dw.")
+    except Exception:
+        pass
 
 @router.callback_query(F.data == "admin_promo")
 async def admin_promo(c: CallbackQuery, state: FSMContext):
